@@ -1,5 +1,5 @@
 // Packraft PSI - tryb offline (aplikacja działa na wodzie bez internetu)
-const CACHE = "packraft-psi-v6";
+const CACHE = "packraft-psi-v7";
 const FILES = ["./", "index.html", "history.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

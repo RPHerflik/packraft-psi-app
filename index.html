@@ -75,6 +75,14 @@
   label.f { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 10px 0; font-size: 15px; }
   label.f input[type=number] { width: 90px; font: inherit; color: var(--text); background: var(--bg);
     border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: right; }
+  .boat-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--muted); font-size: 13px; }
+  .boat-pick select, .boat-edit select, .boat-edit input[type=text] { font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+  .boat-pick select { font-weight: 600; max-width: 60vw; }
+  fieldset.boat-edit { border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px 10px; margin: 0 0 6px; }
+  fieldset.boat-edit legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+  .boat-edit .row { margin-top: 6px; } .boat-edit .row button { padding: 8px; font-size: 14px; }
+  .boat-edit input[type=text] { width: 60%; }
   .hidden { display: none !important; }
   .sess-list { display: flex; flex-direction: column; gap: 8px; }
   .sess { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 14px; }
@@ -108,6 +116,7 @@
 <section id="liveView" class="hidden" style="display:flex;flex-direction:column;gap:14px">
   <div id="gauge" class="gauge">
     <div class="label">Ciśnienie w komorze</div>
+    <label class="boat-pick">Łódka <select id="boatSel" aria-label="Łódka (progi ciśnienia)"></select></label>
     <div class="big"><span id="psi">–.––</span><span class="unit" id="unit"> PSI</span></div>
     <div id="state" class="state"></div>
     <div class="bar"><i id="barFill"></i><b id="barLo"></b><b id="barHi"></b></div>
@@ -160,8 +169,15 @@
 
 <dialog id="settings">
   <h2>Ustawienia</h2>
-  <label class="f">Próg niski (PSI) <input id="setLo" type="number" step="0.05" min="0" max="5"></label>
-  <label class="f">Próg wysoki (PSI) <input id="setHi" type="number" step="0.05" min="0" max="5"></label>
+  <fieldset class="boat-edit">
+    <legend>Łódki i progi ciśnienia</legend>
+    <label class="f">Edytujesz <select id="setBoat" aria-label="Łódka do edycji"></select></label>
+    <label class="f">Nazwa <input id="setBoatName" type="text" maxlength="24" autocomplete="off"></label>
+    <label class="f">Próg niski (PSI) <input id="setLo" type="number" step="0.05" min="0" max="5"></label>
+    <label class="f">Próg wysoki (PSI) <input id="setHi" type="number" step="0.05" min="0" max="5"></label>
+    <div class="row"><button id="btnBoatAdd">+ Dodaj łódkę</button><button id="btnBoatDel">Usuń łódkę</button></div>
+    <p class="hint err hidden" id="boatErr" style="margin:6px 0 0"></p>
+  </fieldset>
   <label class="f">Jednostka
     <select id="setUnit" style="font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px">
       <option value="psi">PSI</option><option value="mbar">mbar</option><option value="kpa">kPa</option>
@@ -176,8 +192,8 @@
     <button id="btnSleep">Uśpij czujnik</button>
   </div>
   <button id="btnClose" class="primary" style="width:100%;margin-top:10px">Gotowe</button>
-  <p class="hint" style="margin-bottom:0">Anfibio zaleca ok. 1,5–2,0 PSI (sprawdź instrukcję swojego modelu).
-    Na słońcu ciśnienie rośnie — upuść trochę powietrza, gdy przekroczy próg wysoki.</p>
+  <p class="hint" style="margin-bottom:0">Próg wysoki ustaw na maksymalne ciśnienie z instrukcji łódki
+    (np. Anfibio: 1,6 PSI, modele Nano: 1,0 PSI). Na słońcu ciśnienie rośnie — upuść trochę powietrza, gdy przekroczy próg wysoki.</p>
 </dialog>
 
 <script src="history.js"></script>
@@ -204,6 +220,19 @@ if (SIM) {
   Date.now = () => SIM.now();                 // czas symulacji, także przy przyspieszeniu
   settings.rec = false; settings.wake = false; // bez GPS i blokady ekranu
 }
+// Profile łódek: każda ma własne progi. Starsze ustawienia (jeden zestaw lo/hi) stają się pierwszą łódką.
+if (!Array.isArray(settings.boats) || !settings.boats.length) settings.boats = [{ name: "Łódka 1", lo: settings.lo, hi: settings.hi }];
+if (!(settings.boat >= 0 && settings.boat < settings.boats.length)) settings.boat = 0;
+function applyBoat() { const b = settings.boats[settings.boat]; settings.lo = b.lo; settings.hi = b.hi; }
+function saveSettings() { localStorage.setItem("pk-settings", JSON.stringify(settings)); }
+function fmtRange(b) { return `${b.lo.toFixed(2).replace(".", ",")}–${b.hi.toFixed(2).replace(".", ",")} PSI`; }
+function fillBoatSel() {
+  const sel = $("boatSel");
+  sel.innerHTML = "";
+  settings.boats.forEach((b, i) => sel.add(new Option(`${b.name} · ${fmtRange(b)}`, i)));
+  sel.value = settings.boat;
+}
+applyBoat(); fillBoatSel();
 const BT = SIM ? SIM.bluetooth : navigator.bluetooth;
 const vibrate = SIM ? SIM.vibrate : navigator.vibrate ? p => navigator.vibrate(p) : null;
 
@@ -532,8 +561,50 @@ $("btnResetBatt").onclick = async () => {
   try { await sendCommand(0x03); battLog = []; localStorage.removeItem(BATT_KEY); setStatus("Pomiar baterii wyzerowany", "on"); }
   catch (e) { setStatus("Błąd: " + e.message, "err"); }
 };
+// edycja łódek na kopii: zmiany trafiają do ustawień dopiero po „Gotowe”
+let boatEdit = [], boatIdx = 0, boatActive = 0;
+function boatShow() {
+  const sel = $("setBoat");
+  sel.innerHTML = "";
+  boatEdit.forEach((b, i) => sel.add(new Option((b.name || `Łódka ${i + 1}`) + (i === boatActive ? " (aktywna)" : ""), i)));
+  sel.value = boatIdx;
+  const b = boatEdit[boatIdx];
+  $("setBoatName").value = b.name; $("setLo").value = b.lo; $("setHi").value = b.hi;
+  $("btnBoatDel").disabled = boatEdit.length < 2;
+}
+function boatTake() {                     // pola formularza -> edytowana łódka; zwraca błąd albo ""
+  const b = boatEdit[boatIdx];
+  b.name = $("setBoatName").value.trim() || `Łódka ${boatIdx + 1}`;
+  const lo = parseFloat($("setLo").value), hi = parseFloat($("setHi").value);
+  if (!(lo >= 0 && hi > lo && hi <= 5)) return `${b.name}: próg wysoki musi być większy od niskiego (0–5 PSI).`;
+  b.lo = lo; b.hi = hi;
+  return "";
+}
+function boatErr(msg) { $("boatErr").textContent = msg; $("boatErr").classList.toggle("hidden", !msg); }
+$("setBoat").onchange = () => {
+  const e = boatTake();
+  if (e) { boatErr(e); $("setBoat").value = boatIdx; return; }
+  boatErr(""); boatIdx = +$("setBoat").value; boatShow();
+};
+$("btnBoatAdd").onclick = () => {
+  const e = boatTake();
+  if (e) { boatErr(e); return; }
+  const cur = boatEdit[boatIdx];
+  boatEdit.push({ name: `Łódka ${boatEdit.length + 1}`, lo: cur.lo, hi: cur.hi });
+  boatIdx = boatEdit.length - 1; boatErr(""); boatShow();
+  $("setBoatName").select();
+};
+$("btnBoatDel").onclick = () => {
+  if (boatEdit.length < 2 || !confirm(`Usunąć łódkę „${boatEdit[boatIdx].name}”?`)) return;
+  if (boatIdx < boatActive) boatActive--;          // aktywna przesuwa się o jedno miejsce
+  else if (boatIdx === boatActive) boatActive = 0;  // usunięta aktywna: pierwsza z listy
+  boatEdit.splice(boatIdx, 1); boatIdx = Math.min(boatIdx, boatEdit.length - 1); boatErr(""); boatShow();
+};
+$("boatSel").onchange = () => { settings.boat = +$("boatSel").value; applyBoat(); saveSettings(); render(); };
+
 $("btnSettings").onclick = () => {
-  $("setLo").value = settings.lo; $("setHi").value = settings.hi; $("setUnit").value = settings.unit;
+  boatEdit = settings.boats.map(b => ({ ...b })); boatIdx = boatActive = settings.boat; boatErr(""); boatShow();
+  $("setUnit").value = settings.unit;
   $("setVib").checked = settings.vib; $("setWake").checked = settings.wake; $("setRec").checked = settings.rec;
   $("setCap").value = settings.capMah; $("setCur").value = settings.curMa;
   $("btnSleep").disabled = !chars.ctrl;
@@ -541,15 +612,16 @@ $("btnSettings").onclick = () => {
   $("settings").showModal();
 };
 $("btnClose").onclick = () => {
-  const lo = parseFloat($("setLo").value), hi = parseFloat($("setHi").value);
-  if (lo >= 0 && hi > lo) { settings.lo = lo; settings.hi = hi; }
+  const e = boatTake();
+  if (e) { boatErr(e); return; }
+  settings.boats = boatEdit; settings.boat = boatActive; applyBoat(); fillBoatSel();
   settings.unit = $("setUnit").value; settings.vib = $("setVib").checked; settings.wake = $("setWake").checked;
   settings.rec = $("setRec").checked;
   if (settings.rec && device && device.gatt.connected) Hist.startGps(); else if (!settings.rec) Hist.stopGps();
   const cap = parseFloat($("setCap").value), cur = parseFloat($("setCur").value);
   if (cap >= 50) settings.capMah = cap;
   if (cur > 0) settings.curMa = cur;
-  localStorage.setItem("pk-settings", JSON.stringify(settings));
+  saveSettings();
   $("settings").close();
   render();
   if (settings.wake) requestWake(); else if (wakeLock) wakeLock.release();

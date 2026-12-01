@@ -60,6 +60,7 @@
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
   .tile .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; }
   .tile .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .tile .s.chg { color: var(--ok); font-weight: 600; }
   .tile.runtime .v { font-size: 26px; }
   .tile.runtime .v.warn { color: var(--low); } .tile.runtime .v.crit { color: var(--high); }
   canvas { width: 100%; height: 150px; display: block; background: var(--panel);
@@ -208,7 +209,9 @@ const vibrate = SIM ? SIM.vibrate : navigator.vibrate ? p => navigator.vibrate(p
 
 let device = null, chars = {}, wakeLock = null, lastUpdate = 0, lastAlarm = 0;
 let userDisconnect = false, retry = 0;
-const data = { psi: null, temp: null, vbat: null, batt: null, runH: null, curUa: null, sessH: null };
+const data = { psi: null, temp: null, vbat: null, batt: null, flags: null, runH: null, curUa: null, sessH: null };
+const FLAG_CHARGING = 0x08;              // flagi z 3. bajtu 7a8b0004 (jak bajt 5 rozgłaszania)
+const charging = () => data.flags != null && (data.flags & FLAG_CHARGING) !== 0;
 const history = [];
 
 // ---------------------------------------------------------------------------
@@ -242,7 +245,9 @@ function render() {
   $("barHi").style.left = settings.hi / max * 100 + "%";
   $("temp").textContent = data.temp == null ? "–" : data.temp.toFixed(1).replace(".", ",") + "°";
   $("batt").textContent = data.batt == null ? "–" : data.batt + "%";
-  $("vbat").textContent = data.vbat == null ? "–" : (data.vbat / 1000).toFixed(2).replace(".", ",") + " V";
+  const volts = data.vbat == null ? "–" : (data.vbat / 1000).toFixed(2).replace(".", ",") + " V";
+  $("vbat").textContent = charging() ? "Ładowanie · " + volts : volts;
+  $("vbat").classList.toggle("chg", charging());
   renderRuntime();
   $("alt").textContent = history.length ? `${history.length} pkt / 15 min` : "–";
   drawChart();
@@ -363,7 +368,8 @@ function renderRuntime() {
     how = `szacunek: ${data.batt}% z ${settings.capMah} mAh przy ${ma(settings.curMa)}`;
     if (data.sessH != null) how += ` · czujnik mierzy zużycie (${fmtHours(data.sessH)} z min. 4 h)`;
   }
-  $("runtimeHow").textContent = how + (hours < 48 ? " — naładuj przed spływem" : "");
+  $("runtimeHow").textContent = charging() ? "Ładowanie z USB · " + how
+    : how + (hours < 48 ? " — naładuj przed spływem" : "");
   const td = trendDaysLeft();
   $("runtimeTrend").textContent = td == null ? ""
     : `Kalendarzowo (z przerwami w uśpieniu): ${fmtDuration(td * 24)}`;
@@ -377,7 +383,8 @@ function fmtHours(h) { return h < 10 ? h.toFixed(1).replace(".", ",") + " h" : M
 const parse = {
   [CH_PSI]: dv => { data.psi = dv.getInt16(0, true) / 1000; pushSample(data.psi); if (settings.rec) Hist.record(data); },
   [CH_TEMP]: dv => { data.temp = dv.getInt16(0, true) / 100; },
-  [CH_VBAT]: dv => { data.vbat = dv.getUint16(0, true); },
+  // [mV], od firmware z flagami także [flagi]: 0x08 = ładowanie z USB
+  [CH_VBAT]: dv => { data.vbat = dv.getUint16(0, true); data.flags = dv.byteLength >= 3 ? dv.getUint8(2) : null; },
   // czas pracy zmierzony przez czujnik (firmware >= 2): [h], [µA], seria [h*10]; 0xFFFF = brak danych
   [CH_RUN]: dv => {
     const h = dv.getUint16(0, true), ua = dv.getUint16(2, true);
